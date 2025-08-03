@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  # MongoDB database
+  mongodb:
+    image: mongo:7.0
+    container_name: crypto-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: coin_data
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Redis for caching and queues (optional)
+  redis:
+    image: redis:7.2-alpine
+    container_name: crypto-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Main crypto data service
+  crypto-service:
+    build: .
+    container_name: crypto-data-service
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017/coin_data
+      - BINANCE_BASE=https://api.binance.com
+      - COINGECKO_BASE=https://api.coingecko.com/api/v3
+      - TZ=UTC
+      - RETRY_MAX=3
+      - RETRY_BACKOFF_MS=10000
+      - LOG_LEVEL=info
+      - BACKFILL_1D_YEARS=0
+      - BACKFILL_1H_MONTHS=0
+      - BACKFILL_1M_DAYS=0
+    ports:
+      - "3001:3000"
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+networks:
+  crypto-network:
+    driver: bridge
+
+volumes:
+  mongodb_data:
+    driver: local
+  mongodb_config:
+    driver: local
+  redis_data:
+    driver: local
